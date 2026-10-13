@@ -2,7 +2,7 @@
 
 Дата: 2026-07-20. Решения зафиксированы в грилинг-сессии;
 архитектурное — в [`../docs/adr/0001-local-mqtt-broker.md`](../docs/adr/0001-local-mqtt-broker.md),
-термины — в [`../CONTEXT.md`](../CONTEXT.md).
+термины — в [`../GLOSSARY.md`](../GLOSSARY.md).
 Заменяет план [`2026-07-04_mqtt_dealgate_implementation_plan.md`](./2026-07-04_mqtt_dealgate_implementation_plan.md)
 в части «ESP → Dealgate напрямую».
 
