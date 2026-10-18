@@ -60,6 +60,13 @@ inline int remainderMl(int normMl, float pouredMl) {
   return rest > 0 ? (int)rest : 0;
 }
 
+// Длина, записанная snprintf в буфер size: он возвращает длину, которая была
+// бы без обрезки, — по ней позиция ушла бы за конец буфера.
+inline int clampLen(int written, int size) {
+  if (written < 0 || size <= 0) return 0;
+  return written < size ? written : size - 1;
+}
+
 struct Entry {
   uint8_t plantId;
   // номер помпы (1/2), если полив был Пробой резерва; 0 — активная помпа
@@ -116,34 +123,43 @@ class Tracker {
     if (count_ == 0) return 0;
     int pos = clampLen(SV_SNPRINTF(buf, size, "ATTENTION: stuck valves: "),
                        size);
-    for (int i = 0; i < count_ && pos < size - 1; i++) {
+    // Подсказка /unstick — смысл всей строки, место под неё держим заранее:
+    // не влезшие растения заменяются на "...", а подсказка остаётся.
+    const int limit = size - kTailReserve;
+    bool truncated = false;
+    for (int i = 0; i < count_; i++) {
       const Entry& e = entries_[i];
       const char* sep = i == 0 ? "" : ", ";
-      if (e.probePump != 0) {
-        pos += clampLen(SV_SNPRINTF(buf + pos, size - pos,
-                                    "%splant%d (spare probe, pump %d may be "
-                                    "dead)",
-                                    sep, e.plantId, e.probePump),
-                        size - pos);
-      } else {
-        pos += clampLen(
-            SV_SNPRINTF(buf + pos, size - pos, "%splant%d", sep, e.plantId),
-            size - pos);
+      int room = limit - pos;
+      if (room <= 0) {
+        truncated = true;
+        break;
       }
+      int written =
+          e.probePump != 0
+              ? SV_SNPRINTF(buf + pos, room,
+                            "%splant%d (spare probe, pump %d may be dead)",
+                            sep, e.plantId, e.probePump)
+              : SV_SNPRINTF(buf + pos, room, "%splant%d", sep, e.plantId);
+      if (written < 0 || written >= room) {
+        buf[pos] = '\0';
+        truncated = true;
+        break;
+      }
+      pos += written;
     }
-    if (pos < size - 1) {
-      pos += clampLen(SV_SNPRINTF(buf + pos, size - pos, ". Run /unstick"),
-                      size - pos);
-    }
+    if (limit <= 0) return pos;  // буфер меньше хвоста — как вышло
+    // две ветки, а не "%s": на AVR литерал-аргумент лёг бы в RAM
+    int tail = truncated
+                   ? SV_SNPRINTF(buf + pos, size - pos, ", ... Run /unstick")
+                   : SV_SNPRINTF(buf + pos, size - pos, ". Run /unstick");
+    pos += clampLen(tail, size - pos);
     return pos;
   }
 
  private:
-  // snprintf возвращает длину, которая была бы без обрезки
-  static int clampLen(int written, int size) {
-    if (written < 0) return 0;
-    return written < size ? written : size - 1;
-  }
+  // длина самого длинного хвоста ", ... Run /unstick" плюс нуль-терминатор
+  static constexpr int kTailReserve = 19;
 
   Entry entries_[kMaxPlants];
   int count_ = 0;

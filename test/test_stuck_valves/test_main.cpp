@@ -112,14 +112,28 @@ void test_clear_forgets_list() {
   TEST_ASSERT_EQUAL(0, t.count());
 }
 
-void test_attention_is_truncated_safely() {
+void test_attention_truncation_keeps_unstick_hint() {
+  // 16 растений на Пробе резерва — около 730 символов, в 300 не влезает
   Tracker t;
   t.beginDaily();
   for (int i = 0; i < 16; i++) t.recordDailyWatering(i, 40, 1.5f, 2);
-  char buf[64];
+  std::string s = attention(t);
+  TEST_ASSERT_TRUE(s.size() < 300);
+  const std::string tail = ", ... Run /unstick";
+  TEST_ASSERT_TRUE(s.size() > tail.size());
+  TEST_ASSERT_EQUAL_STRING(tail.c_str(), s.substr(s.size() - tail.size()).c_str());
+  // обрезка по целому растению, а не посередине
+  TEST_ASSERT_EQUAL_STRING(")", s.substr(s.size() - tail.size() - 1, 1).c_str());
+}
+
+void test_attention_tiny_buffer_is_safe() {
+  Tracker t;
+  t.beginDaily();
+  t.recordDailyWatering(0, 40, 1.5f, 2);
+  char buf[16];
   int len = t.formatAttention(buf, sizeof(buf));
-  TEST_ASSERT_EQUAL(63, len);
-  TEST_ASSERT_EQUAL('\0', buf[63]);
+  TEST_ASSERT_TRUE(len < (int)sizeof(buf));
+  TEST_ASSERT_EQUAL('\0', buf[len]);
 }
 
 // --- арифметика Отлипания ---
@@ -159,7 +173,8 @@ int main() {
   RUN_TEST(test_one_normal_watering_rules_out_sensor);
   RUN_TEST(test_begin_daily_forgets_previous_list);
   RUN_TEST(test_clear_forgets_list);
-  RUN_TEST(test_attention_is_truncated_safely);
+  RUN_TEST(test_attention_truncation_keeps_unstick_hint);
+  RUN_TEST(test_attention_tiny_buffer_is_safe);
   RUN_TEST(test_test_portion);
   RUN_TEST(test_portion_success_boundary);
   RUN_TEST(test_remainder);

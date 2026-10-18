@@ -26,6 +26,8 @@ AwClock awClock;
 Pomp pomp;
 // Залипшие клапаны последнего Дневного полива, только RAM (issue #23)
 stuckvalves::Tracker stuckValves;
+static_assert(stuckvalves::kMaxPlants >= PLANTS_AMOUNT,
+              "StuckValves must fit every plant");
 
 void stateUpdated() {
   // todo подумать о том, чтобы сохранять источник, время, "широту обновления"
@@ -214,6 +216,17 @@ void runDailyCommand() {
   sendTelegram(summary);
 }
 
+// Дописывает в буфер по формату из флеша. Позиция не уходит за конец
+// буфера (stuckvalves::clampLen), поэтому вызовы можно ставить подряд.
+void appendP(char* buf, int size, int& pos, PGM_P fmt, ...) {
+  if (pos >= size - 1) return;
+  va_list args;
+  va_start(args, fmt);
+  pos += stuckvalves::clampLen(vsnprintf_P(buf + pos, size - pos, fmt, args),
+                               size - pos);
+  va_end(args);
+}
+
 // Отлипание (issue #23) по списку Залипших клапанов последнего Дневного
 // полива: Оживление, тестовая порция, при успехе долив до нормы. Каждая
 // операция шлёт свой отчёт сразу, чтобы был виден прогресс. Поливы — только
@@ -229,7 +242,8 @@ void runUnstickCommand() {
   sendTelegram((String)F("Start unstick: ") + total + F(" plants"));
   flushCommunication();
   char summary[300];
-  int pos = snprintf_P(summary, sizeof(summary), PSTR("Unstick is completed:"));
+  int pos = 0;
+  appendP(summary, sizeof(summary), pos, PSTR("Unstick is completed:"));
   for (int k = 0; k < total; k++) {
     logFreeRam();
     const stuckvalves::Entry& entry = stuckValves.at(k);
@@ -239,10 +253,7 @@ void runUnstickCommand() {
       sendTelegram((String)F("Unstick plant ") + id +
                    F(": switched off, skipped"));
       flushCommunication();
-      if (pos < (int)sizeof(summary)) {
-        pos += snprintf_P(summary + pos, sizeof(summary) - pos,
-                          PSTR(" plant%d skipped;"), id);
-      }
+      appendP(summary, sizeof(summary), pos, PSTR(" plant%d skipped;"), id);
       continue;
     }
     int normMl = plant.dailyAmountMl;
@@ -269,10 +280,7 @@ void runUnstickCommand() {
       sendTelegram((String)F("Unstick plant ") + id + F(": still stuck after ") +
                    stuckvalves::kMaxAttempts + F(" attempts"));
       flushCommunication();
-      if (pos < (int)sizeof(summary)) {
-        pos += snprintf_P(summary + pos, sizeof(summary) - pos,
-                          PSTR(" plant%d still stuck;"), id);
-      }
+      appendP(summary, sizeof(summary), pos, PSTR(" plant%d still stuck;"), id);
       continue;
     }
     int restMl = stuckvalves::remainderMl(normMl, pouredMl);
@@ -281,13 +289,16 @@ void runUnstickCommand() {
       flushCommunication();
       pouredMl += rest.realMl;
     }
-    if (pos < (int)sizeof(summary)) {
-      pos += snprintf_P(summary + pos, sizeof(summary) - pos,
-                        PSTR(" plant%d OK (%dml of %dml);"), id, (int)pouredMl,
-                        normMl);
-    }
+    appendP(summary, sizeof(summary), pos, PSTR(" plant%d OK (%dml of %dml);"),
+            id, (int)pouredMl, normMl);
   }
   stuckValves.clear();
+  // не влезло — честный маркер вместо молча оборванного списка
+  if (pos >= (int)sizeof(summary) - 1) {
+    summary[sizeof(summary) - 4] = '.';
+    summary[sizeof(summary) - 3] = '.';
+    summary[sizeof(summary) - 2] = '.';
+  }
   sendTelegram(summary);
 }
 
