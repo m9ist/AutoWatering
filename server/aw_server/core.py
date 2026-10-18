@@ -35,6 +35,7 @@ CMD_DAILY = "esp_daily"
 CMD_CHECK_VALVES = "esp_check_valves"
 CMD_SWITCH_PUMP = "esp_pump"
 CMD_WAKEUP = "esp_wakeup"
+CMD_UNSTICK = "esp_unstick"
 
 PLANTS_AMOUNT = 16
 MAX_WATER_AMOUNT_ML = 200
@@ -130,6 +131,8 @@ _HELP_TEXT = (
     f"{WAKEUP_SHORT_CYCLES}x{WAKEUP_SHORT_ON_MS}ms)\n"
     "/wakeup plantX AxBms CxDms — то же со своей формулой "
     "(пример: /wakeup plant3 5x1500 10x400)\n"
+    "/unstick — отлипание Залипших клапанов последнего дневного полива: "
+    "оживление, тестовая порция, долив до нормы (список — в ATTENTION итога /daily)\n"
     "/state — последний известный стейт системы (из retained aw/state)\n"
     "/help — это сообщение\n"
     "Графики влажности/климата — в Grafana (дашборд «Автополив»)"
@@ -342,6 +345,25 @@ class Router:
         одинаково успешно.
         """
         return self._simple_command(chat_id, CMD_SWITCH_PUMP, "Команда отправлена.", now)
+
+    def handle_unstick(self, chat_id: str, args: list[str], now: datetime) -> CommandResult:
+        """Отлипание по списку Залипших клапанов последнего дневного полива (issue #23).
+
+        Список живёт на Mega, поэтому аргументов нет: Telegram по нажатию на
+        команду их и не передаёт. Для отдельного растения есть /wakeup и /water.
+        """
+        if not self.is_allowed(chat_id):
+            return CommandResult(reply_text=None, ignored=True)
+        if args:
+            return CommandResult(
+                reply_text=(
+                    "Неверный формат команды: /unstick без аргументов. "
+                    "Для отдельного растения — /wakeup plantX и /water plantX Yml"
+                )
+            )
+        return self._simple_command(
+            chat_id, CMD_UNSTICK, "Команда отправлена: отлипание клапанов последнего /daily.", now
+        )
 
     def handle_wakeup(self, chat_id: str, args: list[str], now: datetime) -> CommandResult:
         """Оживление залипшего клапана: щелчки всухую, помпа не запускается.

@@ -286,6 +286,9 @@ void handleCmdMessage(const uint8_t* payload, unsigned int length) {
     case cmdhandler::Action::kSwitchPump:
       serialLog(ESP_COMMAND_SWITCH_PUMP, F("From aw/cmd"));
       return;
+    case cmdhandler::Action::kUnstick:
+      serialLog(ESP_COMMAND_UNSTICK, F("From aw/cmd"));
+      return;
     case cmdhandler::Action::kWakeup:
       if (!checkWakeupCommandBounds(d.plantId, d.longCycles, d.longOnMs,
                                     d.shortCycles, d.shortOnMs)) {

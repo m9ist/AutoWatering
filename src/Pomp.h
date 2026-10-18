@@ -349,12 +349,24 @@ class Pomp {
     return String(buf);
   }
 
-  String waterPlant(int id, int amounMl, State& state, uint32_t nowEpoch,
-                    AwLogging& logger) {
+  // Итог полива: строка отчёта и то, что нужно для диагноза Залипшего
+  // клапана (issue #23).
+  struct WaterResult {
+    String report;
+    float realMl;
+    // номер помпы (1/2), если полив был Пробой резерва; 0 — активная помпа
+    uint8_t probePump;
+  };
+
+  // allowSpareProbe=false — всегда активная помпа: Отлипание не умножает
+  // неизвестные (issue #23).
+  WaterResult waterPlant(int id, int amounMl, State& state, uint32_t nowEpoch,
+                         AwLogging& logger, bool allowSpareProbe = true) {
     wdt_reset();
     // Помпу выбираем до расчёта длительности: у резервной свой расход, и на
     // пробе резерва (SPARE_PROBE_PERCENT) плана активной помпы не хватит.
-    uint8_t pumpIdx = pickPumpForWatering(state, logger);
+    uint8_t pumpIdx = allowSpareProbe ? pickPumpForWatering(state, logger)
+                                      : state.activePump;
     bool spareProbe = pumpIdx != state.activePump;
 
     // сколько итераций по 0.1 сек нужно сделать
@@ -380,8 +392,12 @@ class Pomp {
     unsigned long actualMs = stopWaterPlant(id, logger);
     float realMl = getWaterFlowSensorMl();
     recordPumpRun(state, pumpIdx, realMl, nowEpoch);
-    return buildWaterReport(id, pumpIdx, spareProbe, amounMl, actualMs, realMl,
-                            getWateringAmpDelta());
+    WaterResult result;
+    result.report = buildWaterReport(id, pumpIdx, spareProbe, amounMl,
+                                     actualMs, realMl, getWateringAmpDelta());
+    result.realMl = realMl;
+    result.probePump = spareProbe ? pumpIdx + 1 : 0;
+    return result;
   }
 
   // Положение тумблера мотора прямо сейчас. Читается в момент нажатия

@@ -43,6 +43,7 @@
 #define ESP_COMMAND_CHECK_VALVES F("esp_check_valves")
 #define ESP_COMMAND_SWITCH_PUMP F("esp_pump")
 #define ESP_COMMAND_WAKEUP F("esp_wakeup")
+#define ESP_COMMAND_UNSTICK F("esp_unstick")
 
 #define ARDUINO_COMMAND_STATE F("state")
 #define ARDUINO_SEND_TELEGRAM F("arduino_tg")

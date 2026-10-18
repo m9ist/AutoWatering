@@ -8,6 +8,7 @@
 #include <Screen.h>
 #include <Sensors.h>
 #include <State.h>
+#include <StuckValves.h>
 #include <Time.h>
 #include <Timer.h>
 #include <avr/wdt.h>
@@ -23,6 +24,8 @@ AwLogging logger;
 Sensors sensors;
 AwClock awClock;
 Pomp pomp;
+// Залипшие клапаны последнего Дневного полива, только RAM (issue #23)
+stuckvalves::Tracker stuckValves;
 
 void stateUpdated() {
   // todo подумать о том, чтобы сохранять источник, время, "широту обновления"
@@ -160,16 +163,19 @@ void sendTelegram(String message) {
   logFreeRam();
 }
 
-void waterPlant(int id, int amount) {
-  String info =
+Pomp::WaterResult waterPlant(int id, int amount, bool allowSpareProbe = true) {
+  Pomp::WaterResult result =
       pomp.waterPlant(id, amount, global_state, dateToEpoch(awClock.getNow()),
-                      logger);
+                      logger, allowSpareProbe);
   // результат пуска помпы лёг в стейт (issue #22) — сохраняем и отдаём наверх
   saveStateEEPROM();
   stateUpdated();
   logFreeRam();
-  sendTelegram(info);
+  sendTelegram(result.report);
+  // отчёт ушёл в очередь связи, держать его копию до конца сценария незачем
+  result.report = String();
   delay(10);
+  return result;
 }
 
 // Дневной полив держит loop() минутами, и без этого отчёты копились в очереди
@@ -185,6 +191,7 @@ void flushCommunication() {
 
 void runDailyCommand() {
   logger.buzzerCommand();
+  stuckValves.beginDaily();
   sendTelegram(F("Start daily task."));
   flushCommunication();
   for (int i = 0; i < PLANTS_AMOUNT; i++) {
@@ -193,10 +200,95 @@ void runDailyCommand() {
     if (plant.isOn != PLANT_IS_ON || plant.dailyAmountMl <= 0) {
       continue;
     }
-    waterPlant(i, plant.dailyAmountMl);
+    Pomp::WaterResult result = waterPlant(i, plant.dailyAmountMl);
+    stuckValves.recordDailyWatering(i, plant.dailyAmountMl, result.realMl,
+                                    result.probePump);
     flushCommunication();
   }
-  sendTelegram((String)F("Daily task is completed. Free mem = ") + freeRam());
+  String summary = (String)F("Daily task is completed. Free mem = ") + freeRam();
+  char attention[300];
+  if (stuckValves.formatAttention(attention, sizeof(attention)) > 0) {
+    summary += '\n';
+    summary += attention;
+  }
+  sendTelegram(summary);
+}
+
+// Отлипание (issue #23) по списку Залипших клапанов последнего Дневного
+// полива: Оживление, тестовая порция, при успехе долив до нормы. Каждая
+// операция шлёт свой отчёт сразу, чтобы был виден прогресс. Поливы — только
+// на активной помпе. После прогона список забывается, что бы ни вышло: не
+// отлипло — дальше руками.
+void runUnstickCommand() {
+  int total = stuckValves.count();
+  if (total == 0) {
+    sendTelegram(F("Unstick: no stuck valves from the last daily task"));
+    return;
+  }
+  logger.buzzerCommand();
+  sendTelegram((String)F("Start unstick: ") + total + F(" plants"));
+  flushCommunication();
+  char summary[300];
+  int pos = snprintf_P(summary, sizeof(summary), PSTR("Unstick is completed:"));
+  for (int k = 0; k < total; k++) {
+    logFreeRam();
+    const stuckvalves::Entry& entry = stuckValves.at(k);
+    int id = entry.plantId;
+    const Plant& plant = global_state.plants[id];
+    if (plant.isOn != PLANT_IS_ON || plant.dailyAmountMl <= 0) {
+      sendTelegram((String)F("Unstick plant ") + id +
+                   F(": switched off, skipped"));
+      flushCommunication();
+      if (pos < (int)sizeof(summary)) {
+        pos += snprintf_P(summary + pos, sizeof(summary) - pos,
+                          PSTR(" plant%d skipped;"), id);
+      }
+      continue;
+    }
+    int normMl = plant.dailyAmountMl;
+    float pouredMl = entry.pouredMl;
+    bool unstuck = false;
+    for (int attempt = 1; attempt <= stuckvalves::kMaxAttempts && !unstuck;
+         attempt++) {
+      Pomp::WakeupRun run = pomp.beginWakeup(logger);
+      pomp.runWakeupFormula(id, WAKEUP_LONG_CYCLES, WAKEUP_LONG_ON_MS,
+                            WAKEUP_SHORT_CYCLES, WAKEUP_SHORT_ON_MS, run,
+                            logger);
+      sendTelegram((String)F("Unstick plant ") + id + F(", attempt ") +
+                   attempt + '/' + stuckvalves::kMaxAttempts + F(": ") +
+                   pomp.buildWakeupReport(id, run));
+      flushCommunication();
+      int portionMl = stuckvalves::testPortionMl(normMl);
+      Pomp::WaterResult portion =
+          waterPlant(id, portionMl, /*allowSpareProbe=*/false);
+      flushCommunication();
+      pouredMl += portion.realMl;
+      unstuck = stuckvalves::isEnoughWater(portionMl, portion.realMl);
+    }
+    if (!unstuck) {
+      sendTelegram((String)F("Unstick plant ") + id + F(": still stuck after ") +
+                   stuckvalves::kMaxAttempts + F(" attempts"));
+      flushCommunication();
+      if (pos < (int)sizeof(summary)) {
+        pos += snprintf_P(summary + pos, sizeof(summary) - pos,
+                          PSTR(" plant%d still stuck;"), id);
+      }
+      continue;
+    }
+    int restMl = stuckvalves::remainderMl(normMl, pouredMl);
+    if (restMl > 0) {
+      Pomp::WaterResult rest = waterPlant(id, restMl, /*allowSpareProbe=*/false);
+      flushCommunication();
+      pouredMl += rest.realMl;
+    }
+    if (pos < (int)sizeof(summary)) {
+      pos += snprintf_P(summary + pos, sizeof(summary) - pos,
+                        PSTR(" plant%d OK (%dml of %dml);"), id, (int)pouredMl,
+                        normMl);
+    }
+  }
+  stuckValves.clear();
+  sendTelegram(summary);
 }
 
 // Валидация команд с plantId/amountMl: id за пределами массива plants — это
@@ -289,6 +381,8 @@ void processEspCommand(JsonDocument& doc) {
     long amount = doc[F("amountMl")];
     if (!isValidPlantCommand(id, amount)) return;
     global_state.plants[id].dailyAmountMl = amount;
+    // остаток Отлипания считался бы от старой нормы (issue #23)
+    stuckValves.clear();
     saveStateEEPROM();
     // snprintf в буфер вместо конкатенации String: меньше реаллокаций кучи,
     // прошлая версия на String с F() зависала (фрагментация)
@@ -308,6 +402,11 @@ void processEspCommand(JsonDocument& doc) {
 
   if ((String)ESP_COMMAND_DAILY_TASK == command) {
     runDailyCommand();
+    return;
+  }
+
+  if ((String)ESP_COMMAND_UNSTICK == command) {
+    runUnstickCommand();
     return;
   }
 

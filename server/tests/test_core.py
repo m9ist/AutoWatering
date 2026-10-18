@@ -690,3 +690,36 @@ def test_hostile_pump_index_does_not_break_state():
 
     assert "Помпы" not in text
     assert "23.4" in text
+
+
+def test_unstick_command_publishes_cmd_without_args():
+    router = _router()
+    now = datetime(2026, 10, 18, 12, 0, 0, tzinfo=timezone.utc)
+
+    result = router.handle_unstick(ALLOWED_CHAT, [], now)
+
+    assert result.cmd_payload == {"c": "esp_unstick", "timestamp": "2026-10-18 12:00:00"}
+    assert result.reply_text.startswith("Команда отправлена")
+
+
+def test_unstick_command_from_foreign_chat_is_ignored():
+    router = _router()
+
+    result = router.handle_unstick(FOREIGN_CHAT, [], datetime(2026, 10, 18, 12, 0, 0, tzinfo=timezone.utc))
+
+    assert result == CommandResult(reply_text=None, cmd_payload=None, ignored=True)
+
+
+def test_unstick_with_args_is_rejected_without_cmd():
+    router = _router()
+
+    result = router.handle_unstick(ALLOWED_CHAT, ["plant3"], datetime(2026, 10, 18, 12, 0, 0, tzinfo=timezone.utc))
+
+    assert result.cmd_payload is None
+    assert "без аргументов" in result.reply_text
+
+
+def test_help_mentions_unstick_command():
+    router = _router()
+
+    assert "/unstick" in router.handle_help(ALLOWED_CHAT).reply_text

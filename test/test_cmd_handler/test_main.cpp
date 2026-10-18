@@ -78,6 +78,12 @@ void test_switch_pump_command_recognized() {
   TEST_ASSERT_EQUAL(static_cast<int>(Action::kSwitchPump), static_cast<int>(d.action));
 }
 
+void test_unstick_command_recognized() {
+  Decision d = decide("{\"c\":\"esp_unstick\",\"timestamp\":\"2026-10-18 12:00:00\"}");
+  TEST_ASSERT_EQUAL(static_cast<int>(Action::kUnstick), static_cast<int>(d.action));
+  TEST_ASSERT_FALSE(isRejectedEndToEnd("{\"c\":\"esp_unstick\"}"));
+}
+
 // --- esp_graphs больше не существует (issue #20) — отвергается ---
 
 void test_graphs_command_is_rejected() {
@@ -206,6 +212,7 @@ int main() {
   RUN_TEST(test_daily_command_recognized);
   RUN_TEST(test_check_valves_command_recognized);
   RUN_TEST(test_switch_pump_command_recognized);
+  RUN_TEST(test_unstick_command_recognized);
   RUN_TEST(test_valid_wakeup_command);
   RUN_TEST(test_graphs_command_is_rejected);
 

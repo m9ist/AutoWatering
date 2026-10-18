@@ -30,6 +30,7 @@ constexpr const char* kCmdDaily = "esp_daily";
 constexpr const char* kCmdCheckValves = "esp_check_valves";
 constexpr const char* kCmdSwitchPump = "esp_pump";
 constexpr const char* kCmdWakeup = "esp_wakeup";
+constexpr const char* kCmdUnstick = "esp_unstick";
 
 enum class Action {
   kWater,        // форвард в UART: serialPlantCommand(ESP_COMMAND_WATER_PLANT, ...)
@@ -38,6 +39,7 @@ enum class Action {
   kCheckValves,  // форвард в UART без id/amount
   kSwitchPump,   // форвард в UART без id/amount: переключить активную помпу
   kWakeup,       // форвард в UART: оживление клапана, id + формула прогона
+  kUnstick,      // форвард в UART без id/amount: Отлипание (issue #23)
   kReject,       // отказ на уровне JSON/имени команды, текст — в reason
 };
 
@@ -96,6 +98,10 @@ inline Decision decideCmd(const char* payload, size_t length) {
   }
   if (strcmp(command, kCmdSwitchPump) == 0) {
     d.action = Action::kSwitchPump;
+    return d;
+  }
+  if (strcmp(command, kCmdUnstick) == 0) {
+    d.action = Action::kUnstick;
     return d;
   }
   if (strcmp(command, kCmdWakeup) == 0) {
