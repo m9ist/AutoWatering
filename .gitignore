@@ -15,7 +15,8 @@ __pycache__/
 /lib
 /include
 /.arts
-/.claude
+/.claude/*
+!/.claude/skills/
 /.gigaide
 
 QWEN.md
